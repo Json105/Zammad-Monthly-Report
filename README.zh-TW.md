@@ -44,7 +44,7 @@
 - 📊 **100% 單一真相口徑對齊**：透過共用分類引擎（`zammad_utils/report_metrics.py`）自動排除 `merged` 重複單，確保 Excel 結構化表格（`ValidServiceTickets`、`AuditSummary`）與 React / Recharts 簡報指標數字完全一致，並內建簡報內即時明細檢視與一鍵下載 `.xlsx`。
 - 📅 **彈性結算週期支援**：原生支援**每月 15 日為基準之服務週期**、任意 `--start` / `--end` 自訂起迄區間，以及 `--full-month` 完整自然月，精準區分「當期新進」、「跨期結案/異動」與「歷史在辦未結」。
 - 🔒 **白牌隔離與零外洩架構**：公司名稱、聯絡資訊、總部支援標籤與自訂 SVG Logo 皆透過納入 `.gitignore` 的 `.env` 注入，程式碼本體保持通用專業且可直接作為公開作品集展示。
-- 🛡️ **自動化驗收閉環與 CI**：內建 `./scripts/check-done.sh`（語法檢查、模組匯入、**84 項 `pytest` 單元測試**與可選前端建置驗證），結合 `.agents/hooks.json` 的 `Stop` hook 與 GitHub Actions CI 確保品質不退化。
+- 🛡️ **自動化驗收閉環與 CI**：內建 `./scripts/check-done.sh`（語法檢查、模組匯入、**92 項 `pytest` 單元測試**與可選前端建置驗證），結合 `.agents/hooks.json` 的 `Stop` hook 與 GitHub Actions CI 確保品質不退化。
 - 🤖 **智慧工單重分類**：內建規則引擎與 Dry-Run 預覽，自動將 `Others` 工單精準歸類至所屬系統與部門。
 - 🎲 **開箱即用與低門檻**：內建 `demo-report` 與 `--mock` 模擬模式，無需 Zammad Token 即可秒級體驗完整流程。
 
@@ -80,9 +80,11 @@
 
 ## ✨ 核心特色
 
-- 🔄 **自動化 Zammad 資料擷取**：透過 REST API 批次撈取工單、狀態、群組、處理人與標籤，自動過濾授權網域（`ALLOWED_DOMAINS`）並排除統計區間前已結案的陳舊工單。
+- 🔄 **自動化 Zammad 資料擷取**：透過 REST API 批次撈取工單、狀態、群組、處理人、標籤、`pending_time` 與工單文章（`LS:` / `LS：` 進度備註），自動過濾授權網域（`ALLOWED_DOMAINS`）並排除統計區間前已結案的陳舊工單。
 - 📅 **多週期與自訂區間支援**：預設支援每月 15 日為基準之結算週期，亦可透過 `--start` / `--end` 指定任意起迄日期，或加上 `--full-month` 切回傳統自然月。
-- 📑 **結構化 Excel 稽核表**：自動產出具備凍結窗格與 CJK 自動欄寬的 Excel Table（`ValidServiceTickets`、`AuditSummary`、`AllTickets` 及依狀態拆分之工作表），方便管理層即時核對。
+- 📑 **結構化 Excel 稽核表**：自動產出具備凍結窗格與 CJK 自動欄寬的 Excel Table（`ValidServiceTickets`、`AuditSummary`、`AllTickets` 及依狀態拆分之工作表），並於所有工單分頁附帶進度追蹤欄位：
+  - **預估完成日期**：自動擷取 `pending close` 與 `pending reminder` 工單的 `pending_time`，格式化為標準 `YYYY-MM-DD`。
+  - **最新狀態**：依時間序擷取工單文章中以 `LS:` / `LS：` 開頭之備註，自動剝除 HTML 與 `<blockquote>` 歷史引文並支援多行自動換行。
 - 🎞️ **白牌現代化互動簡報**：採用 [Open-Slide](https://open-slide.dev/) ([GitHub](https://github.com/1weiho/open-slide)) + Recharts 與等角企業設計系統，支援：
   - 🍩 工單狀態佔比環形圖與 IT 服務領域佔比分析
   - 📊 各服務類別柱狀圖與自動分頁之進行中積壓工單追蹤
@@ -90,7 +92,7 @@
   - 📝 SOP 標準化流程與知識庫工單追蹤
   - 📥 簡報內直接展開有效工單明細表與一鍵下載 `.xlsx` 附件
   - 🎯 動態下期關鍵里程碑與 `.env` 白牌品牌／SVG Logo 注入
-- 🧪 **自動化驗收閉環**：提供 `./scripts/check-done.sh`、`.agents/hooks.json`（`Stop` hook）與 GitHub Actions CI，確保語法、模組匯入、84 項單元測試與前端建置持續通過。
+- 🧪 **自動化驗收閉環**：提供 `./scripts/check-done.sh`、`.agents/hooks.json`（`Stop` hook）與 GitHub Actions CI，確保語法、模組匯入、92 項單元測試與前端建置持續通過。
 - 🎲 **內建 Mock 模式**：沒有 Zammad API 帳號也能 1 秒產生模擬資料，快速體驗完整功能！
 
 ---
@@ -216,7 +218,7 @@ npm run dev
 
 ## 🧪 執行單元測試與自動化驗收
 
-執行專案整合驗收腳本（涵蓋 Python `py_compile` 語法檢查、核心模組匯入檢查與 **84 項** `pytest` 單元測試）：
+執行專案整合驗收腳本（涵蓋 Python `py_compile` 語法檢查、核心模組匯入檢查與 **92 項** `pytest` 單元測試）：
 
 ```bash
 ./scripts/check-done.sh
@@ -265,7 +267,7 @@ zammad-monthly-report/
 │   ├── api.py              #    共用 Zammad API 呼叫
 │   ├── date_utils.py       #    自然月、15 日結算週期與自訂區間計算
 │   └── report_metrics.py   #    單一真相口徑分類器與 Excel Table 格式化
-├── tests/                  # 🧪 單元測試 (84 項 pytest)
+├── tests/                  # 🧪 單元測試 (92 項 pytest)
 │   ├── test_api.py
 │   ├── test_config.py
 │   ├── test_date_utils.py

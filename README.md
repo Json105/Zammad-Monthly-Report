@@ -44,7 +44,7 @@ In enterprise IT operations and customer support workflows, recurring reporting 
 - 📊 **100% Metric Reconciliation (Single Source of Truth)**: A shared classification engine (`zammad_utils/report_metrics.py`) excludes `merged` duplicates and guarantees that openpyxl structured Excel Tables (`ValidServiceTickets`, `AuditSummary`) match the React/Recharts slide KPIs down to every ticket, complete with an in-slide detail viewer and one-click `.xlsx` download.
 - 📅 **Flexible Reporting Cycles**: Supports default **15th-to-15th SLA/billing cutoff cycles**, arbitrary `--start`/`--end` ranges, and full calendar months (`--full-month`), accurately distinguishing in-period new tickets from cross-period closures and historical backlog.
 - 🔒 **White-Label & Zero-Leak Architecture**: Company branding, contact info, HQ escalation tags, and custom SVG logos are injected via gitignored `.env` files with clean isometric defaults — ready for enterprise deployment and safe for public portfolio showcase.
-- 🛡️ **Automated Quality Gate & CI**: Integrated `./scripts/check-done.sh` (Python syntax checks, module imports, **84 `pytest` unit tests**, and optional frontend production build) backed by `.agents/hooks.json` (`Stop` hook) and GitHub Actions CI.
+- 🛡️ **Automated Quality Gate & CI**: Integrated `./scripts/check-done.sh` (Python syntax checks, module imports, **92 `pytest` unit tests**, and optional frontend production build) backed by `.agents/hooks.json` (`Stop` hook) and GitHub Actions CI.
 - 🤖 **Smart Ticket Reclassification**: Rule-based recommendations automatically reclassify generic `Others` tickets into the right service groups.
 - 🎲 **Zero Setup Barrier**: Built-in `demo-report` deck and `--mock` mode enable instant evaluation without live Zammad API credentials.
 
@@ -80,9 +80,11 @@ Drill down into tickets tagged with `SOP` or priority milestones to foster insti
 
 ## ✨ Key Features
 
-- 🔄 **Automated Zammad Extraction**: Batch retrieves tickets, states, groups, assignees, and tags via Zammad REST API, filtering by authorized customer domains (`ALLOWED_DOMAINS`) and removing stale pre-period closed tickets.
+- 🔄 **Automated Zammad Extraction**: Batch retrieves tickets, states, groups, assignees, tags, `pending_time`, and ticket articles (`LS:` / `LS：` notes) via Zammad REST API, filtering by authorized customer domains (`ALLOWED_DOMAINS`) and removing stale pre-period closed tickets.
 - 📅 **Multi-Cycle & Custom Range Support**: Runs on a 15th-to-15th cutoff cycle by default, with CLI flags for custom `--start`/`--end` date intervals or `--full-month` calendar reporting.
-- 📑 **Structured Excel Audit Tables**: Outputs openpyxl formatted Excel Tables (`ValidServiceTickets`, `AuditSummary`, `AllTickets`, plus per-status sheets) with auto-fitted CJK column widths and freeze panes for instant reconciliation.
+- 📑 **Structured Excel Audit Tables**: Outputs openpyxl formatted Excel Tables (`ValidServiceTickets`, `AuditSummary`, `AllTickets`, plus per-status sheets) with auto-fitted CJK column widths, freeze panes, and enriched operational tracking columns:
+  - **Estimated Completion Date (`預估完成日期`)**: Maps `pending_time` from `pending close` and `pending reminder` tickets into clean `YYYY-MM-DD` dates.
+  - **Latest Status (`最新狀態`)**: Parses `LS:` / `LS：` progress notes from ticket articles while stripping HTML tags and quoted `<blockquote>` reply history, with multi-line auto-wrapping.
 - 🎞️ **White-Label Interactive Slides**: Built on [Open-Slide](https://open-slide.dev/) ([GitHub](https://github.com/1weiho/open-slide)) + Recharts with a corporate isometric design system, featuring:
   - 🍩 Ticket Status Distribution Donut Chart & Service Domain Breakdown
   - 📊 Service Category Bar Chart & Auto-Paginated In-Progress Backlog
@@ -90,7 +92,7 @@ Drill down into tickets tagged with `SOP` or priority milestones to foster insti
   - 📝 SOP Workflow & Knowledge Base Ticket Tracking
   - 📥 Built-in Effective Ticket Modal Viewer & One-Click `.xlsx` Download
   - 🎯 Data-Driven Next-Cycle Milestones & White-Label Env Branding (`VITE_LOGO_SVG_PATH`, `VITE_ORG_NAME`)
-- 🧪 **Automated Verification Loop**: Includes `./scripts/check-done.sh`, `.agents/hooks.json` (`Stop` hook), and GitHub Actions CI covering syntax, module imports, 84 unit tests, and frontend bundling.
+- 🧪 **Automated Verification Loop**: Includes `./scripts/check-done.sh`, `.agents/hooks.json` (`Stop` hook), and GitHub Actions CI covering syntax, module imports, 92 unit tests, and frontend bundling.
 - 🎲 **Built-in Mock Mode**: Generate realistic mock data in 1 second without needing a live Zammad API token to test the full workflow!
 
 ---
@@ -216,7 +218,7 @@ npm run dev
 
 ## 🧪 Running Tests & Automated Verification
 
-Run the unified verification script (Python `py_compile`, core module imports, and all **84** `pytest` unit tests):
+Run the unified verification script (Python `py_compile`, core module imports, and all **92** `pytest` unit tests):
 
 ```bash
 ./scripts/check-done.sh
@@ -265,7 +267,7 @@ zammad-monthly-report/
 │   ├── api.py              #    Shared Zammad API helpers
 │   ├── date_utils.py       #    Month, 15th-cutoff, and custom date-range calculators
 │   └── report_metrics.py   #    Single-source ticket classifier & Excel Table formatter
-├── tests/                  # 🧪 Unit tests (84 tests via pytest)
+├── tests/                  # 🧪 Unit tests (92 tests via pytest)
 │   ├── test_api.py
 │   ├── test_config.py
 │   ├── test_date_utils.py
