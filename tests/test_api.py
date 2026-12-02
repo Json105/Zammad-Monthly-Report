@@ -7,6 +7,7 @@ from zammad_utils.api import (
     fetch_ticket_states,
     fetch_groups,
     fetch_simplified_assets,
+    fetch_ticket_articles,
 )
 
 
@@ -79,3 +80,37 @@ class TestApiHelpers:
         assert assets["State"] == {"1": "new", "4": "closed"}
         assert assets["Group"] == {"1": "Users"}
         assert assets["User"] == {"10": "John Doe"}
+
+    @patch("requests.get")
+    def test_fetch_ticket_articles_success(self, mock_get, mock_config):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = [
+            {"id": 101, "body": "LS: Check hardware status", "created_at": "2026-11-09T07:40:39.000Z"}
+        ]
+        mock_get.return_value = mock_resp
+
+        articles = fetch_ticket_articles(mock_config, 5204)
+        assert len(articles) == 1
+        assert articles[0]["id"] == 101
+        mock_get.assert_called_once_with(
+            "https://support.example.com/api/v1/ticket_articles/by_ticket/5204",
+            headers=mock_config.headers,
+            timeout=15,
+        )
+
+    @patch("requests.get")
+    def test_fetch_ticket_articles_http_error(self, mock_get, mock_config):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 500
+        mock_resp.text = "Server Error"
+        mock_get.return_value = mock_resp
+
+        assert fetch_ticket_articles(mock_config, 5204) == []
+
+    @patch("requests.get")
+    def test_fetch_ticket_articles_request_exception(self, mock_get, mock_config):
+        import requests
+
+        mock_get.side_effect = requests.exceptions.Timeout("timed out")
+        assert fetch_ticket_articles(mock_config, 5204) == []

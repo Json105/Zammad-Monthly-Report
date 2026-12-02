@@ -8,8 +8,12 @@ import pytest
 
 from generate_report import export_reports
 from zammad_utils.report_metrics import (
+    ESTIMATED_COMPLETION_COLUMN,
+    LS_NOTE_COLUMN,
     build_summary_dataframe,
     classify_valid_service_tickets,
+    extract_ls_notes_from_articles,
+    format_pending_time,
 )
 
 
@@ -190,12 +194,79 @@ class TestClassifyValidServiceTickets:
         assert not summary_df.empty
 
 
+class TestExtractLsNotes:
+    """Verify extraction of ``LS:`` notes from Zammad ticket articles."""
+
+    def test_extracts_plain_html_and_fullwidth_colon(self):
+        articles = [
+            {
+                "id": 2,
+                "created_at": "2026-11-10T09:00:00Z",
+                "body": "<p>ls：&nbsp;Confirm replacement schedule</p>",
+            },
+            {
+                "id": 1,
+                "created_at": "2026-11-08T08:00:00Z",
+                "body": "<div>LS: Prepare spare laptop on next visit</div>",
+            },
+        ]
+        result = extract_ls_notes_from_articles(articles)
+        assert result == "Prepare spare laptop on next visit\nConfirm replacement schedule"
+
+    def test_ignores_quoted_history_and_non_ls_messages(self):
+        articles = [
+            {
+                "id": 10,
+                "created_at": "2026-11-11T10:00:00Z",
+                "body": (
+                    "<div>Thanks, received.</div>"
+                    "<blockquote><div>LS: Old quoted note should be ignored</div></blockquote>"
+                ),
+            }
+        ]
+        assert extract_ls_notes_from_articles(articles) == ""
+
+    def test_handles_next_line_note_and_deduplicates_consecutive(self):
+        articles = [
+            {
+                "id": 20,
+                "created_at": "2026-11-12T10:00:00Z",
+                "body": "<div>LS:</div><div>Collect device for disposal</div>",
+            },
+            {
+                "id": 21,
+                "created_at": "2026-11-12T11:00:00Z",
+                "body": "LS: Collect device for disposal",
+            },
+        ]
+        assert extract_ls_notes_from_articles(articles) == "Collect device for disposal"
+
+
+class TestFormatPendingTime:
+    """Verify pending_time formatting for pending close and pending reminder tickets."""
+
+    def test_formats_pending_reminder_and_pending_close(self):
+        assert format_pending_time("2026-12-07T00:00:00.000Z", "pending reminder") == "2026-12-07"
+        assert format_pending_time("2026-12-15T00:00:00.000Z", "pending close") == "2026-12-15"
+        assert format_pending_time("2026-12-20", "Pending Reminder") == "2026-12-20"
+
+    def test_ignores_non_pending_states_and_invalid_values(self):
+        assert format_pending_time("2026-12-07T00:00:00.000Z", "open") == ""
+        assert format_pending_time("2026-12-07T00:00:00.000Z", "closed") == ""
+        assert format_pending_time(None, "pending reminder") == ""
+        assert format_pending_time("", "pending close") == ""
+        assert format_pending_time("not-a-date", "pending reminder") == ""
+
+
 class TestExcelTableExport:
     """Verify Excel workbook contains structured Excel Tables for validation."""
 
     def test_export_reports_creates_valid_tickets_excel_table(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
-        export_reports(_sample_records(), "2026-10", output_slide_data=False)
+        records = _sample_records()
+        records[0][LS_NOTE_COLUMN] = "Follow up on license renewal"
+        records[1][ESTIMATED_COMPLETION_COLUMN] = "2026-11-05"
+        export_reports(records, "2026-10", output_slide_data=False)
 
         xlsx_path = tmp_path / "Zammad_Report_2026-10.xlsx"
         assert xlsx_path.exists()
@@ -209,9 +280,32 @@ class TestExcelTableExport:
         # Header + 4 valid rows
         assert ws_valid.max_row == 5
 
+        valid_headers = [c.value for c in next(ws_valid.iter_rows(min_row=1, max_row=1))]
+        assert ESTIMATED_COMPLETION_COLUMN in valid_headers
+        assert LS_NOTE_COLUMN in valid_headers
+        est_idx = valid_headers.index(ESTIMATED_COMPLETION_COLUMN)
+        valid_est_values = [
+            row[est_idx] for row in ws_valid.iter_rows(min_row=2, values_only=True)
+        ]
+        assert "2026-11-05" in valid_est_values
+        ls_idx = valid_headers.index(LS_NOTE_COLUMN)
+        valid_ls_values = [
+            row[ls_idx] for row in ws_valid.iter_rows(min_row=2, values_only=True)
+        ]
+        assert "Follow up on license renewal" in valid_ls_values
+
         ws_summary = wb["統計驗證摘要"]
         assert "AuditSummary" in ws_summary.tables
 
         ws_all = wb["全部工單"]
         assert "AllTickets" in ws_all.tables
         assert ws_all.max_row == 6
+        all_headers = [c.value for c in next(ws_all.iter_rows(min_row=1, max_row=1))]
+        assert ESTIMATED_COMPLETION_COLUMN in all_headers
+        assert LS_NOTE_COLUMN in all_headers
+
+        for status_sheet in ("closed", "open", "merged"):
+            ws_status = wb[status_sheet]
+            status_headers = [c.value for c in next(ws_status.iter_rows(min_row=1, max_row=1))]
+            assert ESTIMATED_COMPLETION_COLUMN in status_headers
+            assert LS_NOTE_COLUMN in status_headers

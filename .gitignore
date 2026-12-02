@@ -25,3 +25,7 @@ dist/
 *.swp
 *.swo
 *~
+
+# === Logs ===
+*.log
+cron_log.txt

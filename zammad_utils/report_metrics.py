@@ -8,8 +8,11 @@ structured Excel Tables matching the Open-Slide monthly report metrics.
 
 from __future__ import annotations
 
+import html
+import re
 import unicodedata
 from collections import Counter
+from datetime import datetime
 from typing import Any
 
 import pandas as pd
@@ -44,6 +47,10 @@ DOMAIN_MAP: dict[str, str] = {
     "General Support": DEFAULT_DOMAIN,
 }
 
+ESTIMATED_COMPLETION_COLUMN = "預估完成日期"
+PENDING_STATES = frozenset({"pending close", "pending reminder"})
+LS_NOTE_COLUMN = "最新狀態"
+
 BASE_TICKET_COLUMNS: list[str] = [
     "工單編號",
     "主旨",
@@ -54,6 +61,8 @@ BASE_TICKET_COLUMNS: list[str] = [
     "提單人",
     "建立時間",
     "最後更新時間",
+    ESTIMATED_COMPLETION_COLUMN,
+    LS_NOTE_COLUMN,
 ]
 
 VALID_TICKET_AUDIT_COLUMNS: list[str] = [
@@ -73,6 +82,108 @@ def _display_width(text: str) -> int:
     for ch in text:
         width += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
     return width
+
+
+_BLOCKQUOTE_RE = re.compile(r"<blockquote\b[^>]*>.*?</blockquote>", re.IGNORECASE | re.DOTALL)
+_SCRIPT_STYLE_RE = re.compile(r"<(script|style)\b[^>]*>.*?</\1>", re.IGNORECASE | re.DOTALL)
+_LINE_BREAK_TAG_RE = re.compile(r"<(?:br\s*/?|/(?:p|div|li|tr|h[1-6]))>", re.IGNORECASE)
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _article_sort_key(article: dict[str, Any]) -> tuple[str, int]:
+    """Order ticket articles chronologically with numeric ID tie-breaking."""
+    created_at = str(article.get("created_at") or "")
+    try:
+        article_id = int(article.get("id") or 0)
+    except (TypeError, ValueError):
+        article_id = 0
+    return (created_at, article_id)
+
+
+def extract_ls_notes_from_articles(
+    articles: list[dict[str, Any]],
+    *,
+    prefix: str = "LS",
+) -> str:
+    """
+    Extract lines prefixed with ``LS:`` (or full-width ``LS：``) from ticket articles.
+
+    Strips quoted ``<blockquote>`` email history so historical replies are not
+    duplicated, preserves chronological order, and deduplicates consecutive entries.
+    """
+    if not articles:
+        return ""
+
+    prefix_re = re.compile(
+        rf"^\s*{re.escape(prefix)}\s*[:：]\s*(.*)$",
+        re.IGNORECASE,
+    )
+    extracted: list[str] = []
+
+    for article in sorted(articles, key=_article_sort_key):
+        raw_body = str(article.get("body") or "")
+        if not raw_body.strip():
+            continue
+
+        # Remove quoted replies before extracting new notes so old LS: lines are not re-captured
+        cleaned = _BLOCKQUOTE_RE.sub("", raw_body)
+        cleaned = _SCRIPT_STYLE_RE.sub("", cleaned)
+        cleaned = _LINE_BREAK_TAG_RE.sub("\n", cleaned)
+        cleaned = _HTML_TAG_RE.sub("", cleaned)
+        cleaned = html.unescape(cleaned).replace("\xa0", " ").replace("\r\n", "\n").replace("\r", "\n")
+
+        lines = [line.strip() for line in cleaned.split("\n")]
+        idx = 0
+        while idx < len(lines):
+            match = prefix_re.match(lines[idx])
+            if match:
+                note_text = match.group(1).strip()
+                if not note_text:
+                    # Handle "LS:\nNext line detail" when text is placed on the following line
+                    next_idx = idx + 1
+                    while next_idx < len(lines) and not lines[next_idx]:
+                        next_idx += 1
+                    if next_idx < len(lines):
+                        note_text = lines[next_idx]
+                        idx = next_idx
+                if note_text and (not extracted or extracted[-1] != note_text):
+                    extracted.append(note_text)
+            idx += 1
+
+    return "\n".join(extracted)
+
+
+_DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def format_pending_time(pending_time: Any, raw_state: str | None = None) -> str:
+    """
+    Format Zammad's ``pending_time`` as ``YYYY-MM-DD`` for pending tickets.
+
+    When *raw_state* is supplied, only ``pending close`` and ``pending reminder``
+    states retain an estimated completion date; other states return ``""``.
+    """
+    if raw_state is not None and str(raw_state).strip().lower() not in PENDING_STATES:
+        return ""
+
+    if pending_time is None or pd.isna(pending_time):
+        return ""
+
+    raw = str(pending_time).strip()
+    if not raw:
+        return ""
+
+    if _DATE_ONLY_RE.fullmatch(raw):
+        return raw
+
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+
+    if dt.tzinfo is not None:
+        dt = dt.astimezone()
+    return dt.strftime("%Y-%m-%d")
 
 
 def resolve_target_month(records: list[dict[str, Any]], fallback_ym: str = "") -> str:
@@ -172,6 +283,8 @@ def classify_valid_service_tickets(
         is_merged = raw_status.lower() == "merged"
 
         all_row = dict(rec)
+        all_row.setdefault(ESTIMATED_COMPLETION_COLUMN, "")
+        all_row.setdefault(LS_NOTE_COLUMN, "")
         all_row["是否計入有效工單"] = "否 (merged 排除)" if is_merged else "是"
         all_rows.append(all_row)
 
@@ -226,6 +339,8 @@ def classify_valid_service_tickets(
         domain_counts[domain] += 1
 
         enriched = dict(rec)
+        enriched.setdefault(ESTIMATED_COMPLETION_COLUMN, "")
+        enriched.setdefault(LS_NOTE_COLUMN, "")
         enriched["簡報狀態分類"] = slide_status
         enriched["簡報服務類別"] = display_group
         enriched["IT服務領域"] = domain
@@ -386,9 +501,14 @@ def format_excel_table_sheet(
     for col_idx, col_name in enumerate(df.columns, start=1):
         col_letter = get_column_letter(col_idx)
         max_width = _display_width(str(col_name)) + 4  # room for filter dropdown arrow
-        for val in df.iloc[:, col_idx - 1]:
+        for row_offset, val in enumerate(df.iloc[:, col_idx - 1], start=2):
             val_str = "" if pd.isna(val) else str(val)
-            w = _display_width(val_str) + 2
+            if "\n" in val_str:
+                ws.cell(row=row_offset, column=col_idx).alignment = Alignment(
+                    wrap_text=True, vertical="top"
+                )
+            line_max = max((_display_width(line) for line in val_str.splitlines()), default=0)
+            w = line_max + 2
             if w > max_width:
                 max_width = w
         ws.column_dimensions[col_letter].width = max(12, min(max_width, 58))

@@ -15,7 +15,8 @@ from dateutil.relativedelta import relativedelta
 from concurrent.futures import ThreadPoolExecutor
 from dotenv import dotenv_values
 
-from zammad_utils.config import load_zammad_config
+from zammad_utils.api import fetch_ticket_articles
+from zammad_utils.config import ZammadConfig, load_zammad_config
 from zammad_utils.date_utils import (
     calculate_cutoff_range,
     calculate_custom_range,
@@ -23,9 +24,13 @@ from zammad_utils.date_utils import (
     days_in_month,
 )
 from zammad_utils.report_metrics import (
+    ESTIMATED_COMPLETION_COLUMN,
+    LS_NOTE_COLUMN,
     build_summary_dataframe,
     classify_valid_service_tickets,
+    extract_ls_notes_from_articles,
     format_excel_table_sheet,
+    format_pending_time,
 )
 
 logger = logging.getLogger(__name__)
@@ -120,6 +125,16 @@ def generate_mock_tickets(
             create_date = c_dt.strftime("%Y-%m-%d")
             update_date = u_dt.strftime("%Y-%m-%d")
 
+        mock_ls_samples = [
+            "下次現場支援一併檢測設備",
+            "待供應商報價確認後安排更換",
+            "已通知使用者備份資料並排程處理",
+        ]
+        est_completion = (
+            (u_dt + timedelta(days=random.randint(3, 14))).strftime("%Y-%m-%d")
+            if status in ("pending reminder", "pending close")
+            else ""
+        )
         mock_tickets.append({
             '工單編號': ticket_num,
             '主旨': f"{title} (#{i})" if random.random() > 0.5 else title,
@@ -129,7 +144,9 @@ def generate_mock_tickets(
             '處理人': random.choice(assignees),
             '提單人': requester,
             '建立時間': create_date,
-            '最後更新時間': update_date
+            '最後更新時間': update_date,
+            ESTIMATED_COMPLETION_COLUMN: est_completion,
+            LS_NOTE_COLUMN: random.choice(mock_ls_samples) if random.random() < 0.15 else "",
         })
 
     return mock_tickets
@@ -274,12 +291,21 @@ def fetch_zammad_tickets(url: str, token: str, start_date: str, end_date: str, r
     # 資料轉換為 DataFrame
     df = pd.DataFrame(all_tickets)
     if 'state_id' in df.columns:
-        df['狀態'] = df['state_id'].map(state_dict).fillna(df['state_id'])
+        raw_state_series = df['state_id'].map(state_dict).fillna(df['state_id']).astype(str)
+        if 'pending_time' in df.columns:
+            df[ESTIMATED_COMPLETION_COLUMN] = [
+                format_pending_time(pt, raw_st)
+                for pt, raw_st in zip(df['pending_time'], raw_state_series)
+            ]
+        else:
+            df[ESTIMATED_COMPLETION_COLUMN] = ""
         # 狀態標準化：pending close 歸類為 closed, pending reminder 歸類為 open
-        df['狀態'] = df['狀態'].replace({
+        df['狀態'] = raw_state_series.replace({
             'pending close': 'closed',
             'pending reminder': 'open'
         })
+    else:
+        df[ESTIMATED_COMPLETION_COLUMN] = ""
     if 'group_id' in df.columns:
         df['群組'] = df['group_id'].map(group_dict).fillna(df['group_id'])
     if 'owner_id' in df.columns:
@@ -315,7 +341,38 @@ def fetch_zammad_tickets(url: str, token: str, start_date: str, end_date: str, r
     # 歷史已結舊工單過濾
     df = filter_stale_closed_tickets(df, start_date)
 
-    columns_to_export = ['工單編號', '主旨', '標籤', '狀態', '群組', '處理人', '提單人', '建立時間', '最後更新時間']
+    # 擷取過濾後有效範圍工單內的 "LS:" 備註訊息（避免對無效/陳舊工單發送多餘 API 請求）
+    if not df.empty and 'id' in df.columns:
+        unique_tids = [int(tid) for tid in df['id'].dropna().unique()]
+        print(f"📝 正在從 {len(unique_tids)} 筆工單文章擷取 LS: 備註...")
+        api_cfg = ZammadConfig(url=url.rstrip("/"), token=token)
+
+        def fetch_ls_note(tid: int) -> tuple[int, str]:
+            articles = fetch_ticket_articles(api_cfg, tid)
+            return tid, extract_ls_notes_from_articles(articles)
+
+        ls_notes_map: dict[int, str] = {}
+        with ThreadPoolExecutor(max_workers=10) as executor:
+            for tid, ls_text in executor.map(fetch_ls_note, unique_tids):
+                ls_notes_map[tid] = ls_text
+
+        df[LS_NOTE_COLUMN] = df['id'].map(ls_notes_map).fillna("")
+    else:
+        df[LS_NOTE_COLUMN] = ""
+
+    columns_to_export = [
+        '工單編號',
+        '主旨',
+        '標籤',
+        '狀態',
+        '群組',
+        '處理人',
+        '提單人',
+        '建立時間',
+        '最後更新時間',
+        ESTIMATED_COMPLETION_COLUMN,
+        LS_NOTE_COLUMN,
+    ]
     final_columns = [col for col in columns_to_export if col in df.columns]
     return df[final_columns].to_dict(orient='records')
 
@@ -349,6 +406,10 @@ def export_reports(
         return
 
     df = pd.DataFrame(ticket_records)
+    if ESTIMATED_COMPLETION_COLUMN not in df.columns:
+        df[ESTIMATED_COMPLETION_COLUMN] = ""
+    if LS_NOTE_COLUMN not in df.columns:
+        df[LS_NOTE_COLUMN] = ""
 
     # 1. 匯出 Excel (含有效服務工單驗證 Table、統計驗證摘要、全部工單與狀態分頁)
     hq_email = _resolve_hq_email()
